@@ -2,17 +2,11 @@ spring:
   application:
     name: flashscale
 
-  datasource:
-    url: jdbc:postgresql://localhost:5432/flashscale
-    username: flashscale
-    password: flashscale
-    driver-class-name: org.postgresql.Driver
-
   jpa:
     hibernate:
       ddl-auto: update
     open-in-view: false
-    defer-datasource-initialization: true      # ← run data.sql AFTER Hibernate creates tables
+    defer-datasource-initialization: true
     properties:
       hibernate:
         format_sql: true
@@ -20,7 +14,7 @@ spring:
   sql:
     init:
       mode: always
-      continue-on-error: false                 # ← surface real errors instead of silently skipping
+      continue-on-error: false
 
   data:
     redis:
@@ -45,3 +39,19 @@ logging:
   level:
     org.hibernate.SQL: debug
     org.springframework.cache: trace
+
+flashscale:
+  datasource:
+    primary:
+      url: jdbc:postgresql://localhost:5432/flashscale
+      username: flashscale
+      password: flashscale
+      maximum-pool-size: 20
+      minimum-idle: 5
+    replica:
+      url: jdbc:postgresql://localhost:5433/flashscale
+      username: flashscale
+      password: flashscale
+      maximum-pool-size: 20
+      minimum-idle: 5
+      read-only: true

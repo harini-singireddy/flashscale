@@ -40,3 +40,14 @@ LinkedHashMap) and survive the JSON serializer:
    ClassCastException, no new DB query in the log.
 5. docker exec flashscale-redis redis-cli GET products::1 — the JSON
    contains "@class":"com.flashscale.catalog.Product" alongside the fields.
+
+## Two DataSources initialized
+
+Proof both pools exist and point at different servers:
+
+1. Start the app.
+2. Look for two Hikari startup lines in the log:
+   - "Hikari pool [flashscale-primary] URL=...:5432 ..."
+   - "Hikari pool [flashscale-replica] URL=...:5433 ... readOnly=true"
+3. curl localhost:8080/products/1 — returns 200 (routing defaults to primary,
+   so this still works even without the aspect).
