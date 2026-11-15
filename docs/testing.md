@@ -51,3 +51,28 @@ Proof both pools exist and point at different servers:
    - "Hikari pool [flashscale-replica] URL=...:5433 ... readOnly=true"
 3. curl localhost:8080/products/1 — returns 200 (routing defaults to primary,
    so this still works even without the aspect).
+
+## Read routing to replica (sub-task 2C)
+
+Flush Redis first so the GET is a genuine cache miss and actually hits the DB:
+
+    docker exec flashscale-redis redis-cli FLUSHDB
+
+Then, with the app running, watch the log:
+
+1. curl localhost:8080/products/1
+   -> log: ">>> DB QUERY for product 1" AND
+           "Routing REPLICA for ProductService.getProduct"
+2. curl -X PUT 'localhost:8080/products/1/price?price=399.99'
+   -> log: "Routing PRIMARY for ProductService.updatePrice"
+3. curl localhost:8080/products/1    (cache was evicted by the PUT)
+   -> log: "Routing REPLICA for ProductService.getProduct"
+
+Cache-warm case (optional but instructive):
+4. curl localhost:8080/products/1 again — no "Routing" line appears, because
+   the cache interceptor returned before the transaction interceptor started.
+   The replica is bypassed entirely on a cache hit.
+
+To prove the replica actually served the read, inspect pg_stat_statements on
+the replica (if enabled), or add a temporary pg_sleep in a replica-only query
+in a later sub-task (2D).
