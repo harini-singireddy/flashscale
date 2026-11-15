@@ -1,20 +1,43 @@
 services:
-  postgres:
+  postgres-primary:
     image: postgres:16
     container_name: flashscale-postgres
     environment:
       POSTGRES_DB: flashscale
       POSTGRES_USER: flashscale
       POSTGRES_PASSWORD: flashscale
+    command: postgres -c wal_level=replica -c max_wal_senders=10 -c max_replication_slots=10 -c hot_standby=on
     ports:
       - "5432:5432"
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - pgprimary:/var/lib/postgresql/data
+      - ./docker/pg/init-replication.sh:/docker-entrypoint-initdb.d/init-replication.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U flashscale -d flashscale"]
       interval: 5s
       timeout: 3s
-      retries: 20
+      retries: 30
+
+  postgres-replica:
+    image: postgres:16
+    container_name: flashscale-replica
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
+    environment:
+      POSTGRES_PASSWORD: flashscale
+      PGPASSWORD: replicator
+    entrypoint: ["/bin/bash", "/docker-entrypoint-replica.sh"]
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgreplica:/var/lib/postgresql/data
+      - ./docker/pg/setup-replica.sh:/docker-entrypoint-replica.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U flashscale -h 127.0.0.1 -p 5432"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
 
   redis:
     image: redis:7-alpine
@@ -28,4 +51,5 @@ services:
       retries: 20
 
 volumes:
-  pgdata:
+  pgprimary:
+  pgreplica:
