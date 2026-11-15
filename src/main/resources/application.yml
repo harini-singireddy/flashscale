@@ -12,6 +12,7 @@ spring:
     hibernate:
       ddl-auto: update
     open-in-view: false
+    defer-datasource-initialization: true      # ← run data.sql AFTER Hibernate creates tables
     properties:
       hibernate:
         format_sql: true
@@ -19,7 +20,7 @@ spring:
   sql:
     init:
       mode: always
-      continue-on-error: true
+      continue-on-error: false                 # ← surface real errors instead of silently skipping
 
   data:
     redis:

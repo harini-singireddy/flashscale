@@ -11,7 +11,7 @@ Stack: Spring Boot 3.5, Java 21, PostgreSQL 16, Redis 7, Kafka, k6, Prometheus/G
 |---|---|
 | Project skeleton | done |
 | Docker Compose (PG + Redis) | done |
-| Catalog + Redis cache-aside | next |
+| Catalog + Redis cache-aside | done |
 | Read-replica routing | pending |
 | Flash-sale atomic stock (Lua) | pending |
 | Idempotency | pending |
