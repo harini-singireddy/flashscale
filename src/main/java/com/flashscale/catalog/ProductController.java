@@ -19,6 +19,11 @@ public class ProductController {
         return service.getProduct(id);
     }
 
+    @GetMapping("/{id}/slow")
+    public Product getSlow(@PathVariable Long id) {
+        return service.getProductSlow(id);
+    }
+
     @PutMapping("/{id}/price")
     public Product updatePrice(@PathVariable Long id, @RequestParam BigDecimal price) {
         return service.updatePrice(id, price);

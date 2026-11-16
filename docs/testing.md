@@ -76,3 +76,24 @@ Cache-warm case (optional but instructive):
 To prove the replica actually served the read, inspect pg_stat_statements on
 the replica (if enabled), or add a temporary pg_sleep in a replica-only query
 in a later sub-task (2D).
+
+## Slow-read proof: query physically executed on replica (sub-task 2D-i)
+
+1. time curl -s localhost:8080/products/1/slow
+   -> real >= 2s (pg_sleep in effect)
+   -> app log shows ">>> SLOW DB QUERY" and "Routing REPLICA"
+
+2. While the curl runs, on the REPLICA:
+   docker exec flashscale-replica psql -U flashscale -d flashscale -c \
+     "SELECT pid, query, state FROM pg_stat_activity
+      WHERE state='active' AND query LIKE '%pg_sleep%';"
+   -> one active row
+
+3. While the curl runs, on the PRIMARY:
+   docker exec flashscale-postgres psql -U flashscale -d flashscale -c \
+     "SELECT pid, query, state FROM pg_stat_activity
+      WHERE state='active' AND query LIKE '%pg_sleep%';"
+   -> zero rows
+
+Conclusion: the query was executed on the replica, not the primary. The
+routing is not just a log line.

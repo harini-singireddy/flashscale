@@ -28,6 +28,13 @@ public class ProductService {
                 .orElseThrow(() -> new IllegalArgumentException("Product not found: " + id));
     }
 
+    @Transactional(readOnly = true)
+    public Product getProductSlow(Long id) {
+        log.info(">>> SLOW DB QUERY for product {} (should hit replica)", id);
+        return repo.findByIdSlow(id)
+                .orElseThrow(() -> new IllegalArgumentException("Product not found: " + id));
+    }
+
     @CacheEvict(value = "products", key = "#id")
     @Transactional
     public Product updatePrice(Long id, BigDecimal newPrice) {
