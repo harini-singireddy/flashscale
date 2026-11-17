@@ -58,3 +58,46 @@ network, or replay conflicts).
   the delay."
 - "In production I'd measure pg_wal_lsn_diff() instead of amplifying lag, and
   I'd route read-after-write flows to the primary."
+
+## Replica-down fallback (sub-task 2D-iii)
+
+### The problem
+If the replica is unhealthy and the application still routes reads to it, every
+read fails (or hangs) until the replica is fixed. That is an outage caused by
+the failure of a *redundant* system — unacceptable.
+
+### The design
+- ReplicaHealthCheck runs SELECT 1 with a 2s timeout every 5s, in the background.
+  Result is cached in a volatile boolean. It is exposed via /actuator/health.
+- RoutingDataSource.determineCurrentLookupKey() returns PRIMARY when the
+  ThreadLocal asked for REPLICA but the health check says the replica is down.
+  It logs a WARN once per transition to unhealthy, and again when it recovers.
+- A CommandLineRunner wires the two after all beans are constructed.
+
+### Why background polling, not per-request
+A health probe on every read would double the queries to the replica, add
+latency, and hammer a dead replica with reconnect attempts. 5s background
+polling is a fixed, small cost.
+
+### The availability-vs-consistency trade-off
+Falling back to PRIMARY preserves availability (the app keeps serving reads)
+but gives up the read-offload benefit while the replica is down: the primary
+absorbs both reads and writes until recovery. That is a better failure mode
+than serving errors.
+
+### Proof
+1. Stop the replica: docker compose stop postgres-replica
+2. Wait one probe interval (5s): WARN "Replica unhealthy, routing to PRIMARY"
+3. GET /products/1/slow returns 200 in ~5ms (not 2s) — query went to primary
+   because pg_sleep only exists on the replica. This is the fallback proof.
+4. Start the replica: docker start flashscale-replica
+5. Wait one probe interval: INFO "Replica is HEALTHY again"
+6. GET /products/1/slow returns 200 in ~2s again — back on replica
+
+### Interview talking points
+- "A replica failure should not become an API outage. My routing layer
+  consults a cached health check and falls back to primary."
+- "The health probe runs on a scheduled thread with a short statement timeout,
+  so a hung replica cannot block request threads or the scheduler."
+- "The fallback trades read-scaling for availability; that's the right trade
+  for catalog reads, and it's documented as a deliberate choice, not a bug."

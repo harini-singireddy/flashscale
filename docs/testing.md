@@ -116,3 +116,28 @@ Configured recovery_min_apply_delay=3000ms on the replica.
     sleep 5
     docker exec flashscale-replica psql -U flashscale -d flashscale -tAc \
       "SELECT price FROM products WHERE id=1;"     # 9999.00 (caught up)
+
+## Replica-down fallback (sub-task 2D-iii)
+
+1. With replica up:
+   curl -s -o /dev/null -w "%{http_code} in %{time_total}s\n" \
+     localhost:8080/products/1/slow
+   # 200 in ~2.0s (pg_sleep on replica)
+
+2. Stop the replica:
+   docker compose stop postgres-replica
+   sleep 6            # one health-probe interval
+   curl -s localhost:8080/actuator/health | jq '.components'
+   # replica DOWN
+
+3. Read with replica down:
+   curl -s -o /dev/null -w "%{http_code} in %{time_total}s\n" \
+     localhost:8080/products/1/slow
+   # 200 in ~5ms — fallback to PRIMARY, no pg_sleep
+
+4. Start the replica:
+   docker start flashscale-replica
+   sleep 6
+   curl -s -o /dev/null -w "%{http_code} in %{time_total}s\n" \
+     localhost:8080/products/1/slow
+   # 200 in ~2.0s — back on replica

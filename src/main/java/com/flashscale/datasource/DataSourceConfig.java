@@ -41,6 +41,11 @@ public class DataSourceConfig {
         return routing;
     }
 
+    @Bean
+    public org.springframework.boot.CommandLineRunner wireHealthCheck(ReplicaHealthCheck hc) {
+        return args -> RoutingDataSource.setHealthCheck(hc);
+    }
+
     private HikariDataSource buildPool(String name, DataSourceProperties.Pool pool) {
         HikariConfig cfg = new HikariConfig();
         cfg.setPoolName("flashscale-" + name);

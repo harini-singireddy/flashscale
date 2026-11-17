@@ -1,3 +1,4 @@
+
 package com.flashscale.datasource;
 
 import org.slf4j.Logger;
@@ -14,6 +15,12 @@ public class RoutingDataSource extends AbstractRoutingDataSource {
 
     private static final ThreadLocal<Target> CURRENT = new ThreadLocal<>();
 
+    private static volatile ReplicaHealthCheck healthCheck;
+
+    public static void setHealthCheck(ReplicaHealthCheck hc) {
+        healthCheck = hc;
+    }
+
     public static void set(Target target) {
         CURRENT.set(target);
     }
@@ -25,8 +32,13 @@ public class RoutingDataSource extends AbstractRoutingDataSource {
     @Override
     protected Object determineCurrentLookupKey() {
         Target t = CURRENT.get();
-        Target resolved = (t == null) ? Target.PRIMARY : t;
-        log.trace("RoutingDataSource lookup: {}", resolved);
-        return resolved;
+        if (t == null) {
+            return Target.PRIMARY;
+        }
+        if (t == Target.REPLICA && healthCheck != null && !healthCheck.isReplicaHealthy()) {
+            log.warn("Replica unhealthy, routing to PRIMARY");
+            return Target.PRIMARY;
+        }
+        return t;
     }
 }
