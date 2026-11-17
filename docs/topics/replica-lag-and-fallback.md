@@ -1,48 +1,60 @@
 # Replica lag, slow-read proof, and fallback
 
 ## What this task delivers
-1. A "slow read" endpoint (GET /products/{id}/slow) that runs pg_sleep(2) —
-   the query takes 2 seconds only when it hits the replica.
-2. Proof via response time AND pg_stat_activity that reads go to the replica,
-   not the primary.
-3. (Next sub-task 2D-iii) fallback to primary when the replica is unhealthy.
+1. A slow-read endpoint (GET /products/{id}/slow) that runs pg_sleep(2) to
+   prove queries are executed on the replica (2D-i).
+2. A replica-lag demonstration: write to primary, read immediately from
+   replica, observe the old value (2D-ii).
+3. Fallback to primary when the replica is unhealthy (2D-iii, upcoming).
 
-## Why pg_sleep is the smoking gun
-pg_sleep is a Postgres function that pauses the connection for N seconds.
-The endpoint runs SELECT pg_sleep(2), p.* FROM products WHERE id = ?.
-- If the query is served by the replica, it takes >= 2 seconds.
-- While it runs, pg_stat_activity on the replica shows an 'active' query
-  matching '%pg_sleep%'; the primary shows none.
+## What is replica lag
+Streaming replication is fast but not instantaneous. The primary commits and
+immediately acknowledges the write; the replica receives the WAL record and
+replays it. The gap between the primary's COMMIT and the replica's replay is
+replica lag. It is normally milliseconds; under load or with artificial delay
+it can grow.
 
-Together, response time + pg_stat_activity location + the app's 'Routing
-REPLICA' log line prove the request was served by the replica. No log line
-alone is proof — the query's physical location on the replica is.
+## How we make it observable
+Set recovery_min_apply_delay=3000ms on the replica (docker-compose.yml or
+the replica entrypoint). This is a demo setting that guarantees any write is
+invisible on the replica for at least 3 seconds.
 
-## How to reproduce
-  time curl -s localhost:8080/products/1/slow | jq .
-  # real >= 2s
+## How to run the lag demo (no new code)
+    # Reset
+    curl -s -X PUT 'localhost:8080/products/1/price?price=399.99'
 
-  # While the curl is in flight:
-  docker exec flashscale-replica psql -U flashscale -d flashscale -c \
-    "SELECT pid, query, state FROM pg_stat_activity
-     WHERE state='active' AND query LIKE '%pg_sleep%';"
-  # should show 1 active query
+    # Write then read immediately
+    curl -s -X PUT 'localhost:8080/products/1/price?price=9999'
+    docker exec flashscale-postgres psql -U flashscale -d flashscale -tAc \
+      "SELECT price FROM products WHERE id=1;"     # -> 9999.00
+    docker exec flashscale-replica psql -U flashscale -d flashscale -tAc \
+      "SELECT price FROM products WHERE id=1;"     # -> 399.99 (LAG)
 
-  docker exec flashscale-postgres psql -U flashscale -d flashscale -c \
-    "SELECT pid, query, state FROM pg_stat_activity
-     WHERE state='active' AND query LIKE '%pg_sleep%';"
-  # should show 0 rows
+    # After 5s
+    sleep 5
+    docker exec flashscale-replica psql -U flashscale -d flashscale -tAc \
+      "SELECT price FROM products WHERE id=1;"     # -> 9999.00 (caught up)
 
-## Why this endpoint isn't cached
-The slow endpoint deliberately skips @Cacheable. A warm cache would return in
-5ms from Redis and destroy the proof. The slow endpoint is a diagnostic, not
-a production path.
+## Real-world measurement (no artificial delay)
+In production, measure lag rather than amplifying it:
 
-## Trade-offs / what I would change in production
-- pg_sleep in a real endpoint is unacceptable; this is a diagnostic-only
-  endpoint that should be feature-flagged off in production builds.
-- The slow endpoint will tie up a Tomcat thread and a replica connection for
-  2 seconds — under load, this is exactly what you don't want. It exists to
-  teach, not to run in prod.
-- Future sub-task 2D-iii adds fallback for when the replica is unhealthy,
-  so reads stay available instead of hanging on a dead pool.
+    On primary:  SELECT pg_current_wal_lsn();
+    On replica:  SELECT pg_last_wal_replay_lsn();
+
+The gap in bytes is pg_wal_lsn_diff(). Small gap (< KB) at steady state is
+healthy. A growing gap means the replica is falling behind (slow disk,
+network, or replay conflicts).
+
+## When lag matters
+- Catalog reads: fine. A user seeing a price that is 10ms stale is harmless.
+- Checkout that writes then reads back: NOT fine. Route read-after-write to
+  the primary, or use the write response directly, or retry with backoff.
+
+## Interview talking points
+- "Streaming replication is fast but not instantaneous; the replica lags by
+  the WAL replay time."
+- "I made it observable with recovery_min_apply_delay=3s, demonstrated a
+  write-then-immediate-read showing the old value, and showed catch-up after
+  the delay."
+- "In production I'd measure pg_wal_lsn_diff() instead of amplifying lag, and
+  I'd route read-after-write flows to the primary."

@@ -97,3 +97,22 @@ in a later sub-task (2D).
 
 Conclusion: the query was executed on the replica, not the primary. The
 routing is not just a log line.
+
+## Replica lag (sub-task 2D-ii)
+
+Configured recovery_min_apply_delay=3000ms on the replica.
+
+    # Baseline
+    curl -s -X PUT 'localhost:8080/products/1/price?price=399.99'
+
+    # Write then read immediately
+    curl -s -X PUT 'localhost:8080/products/1/price?price=9999'
+    docker exec flashscale-postgres psql -U flashscale -d flashscale -tAc \
+      "SELECT price FROM products WHERE id=1;"     # 9999.00
+    docker exec flashscale-replica psql -U flashscale -d flashscale -tAc \
+      "SELECT price FROM products WHERE id=1;"     # 399.99 (lag)
+
+    # After 5s
+    sleep 5
+    docker exec flashscale-replica psql -U flashscale -d flashscale -tAc \
+      "SELECT price FROM products WHERE id=1;"     # 9999.00 (caught up)
