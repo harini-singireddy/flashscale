@@ -225,3 +225,35 @@ Setup:
   # 0 (Redis deleted it)
   docker compose exec redis redis-cli GET stock:product:1
   # "4" — the stock was NOT released. 4D-iii (the sweeper) fixes this.
+
+## Sweeper releases abandoned stock (sub-task 4D-iii)
+
+Setup:
+  docker compose exec redis redis-cli SET stock:product:1 5
+  docker compose exec redis redis-cli DEL reservation:deadlines
+
+1. Create reservation:
+   RESP=$(curl -s -X POST localhost:8080/flash-sale/1/checkout)
+   OID=$(echo "$RESP" | jq -r .orderId)
+   # GET stock:product:1  -> 4
+   # GET reservation:order:$OID -> "1:1"
+   # ZRANGE reservation:deadlines 0 -1 -> "$OID:1:1"
+
+2. Shorten TTL for testing:
+   docker compose exec redis redis-cli EXPIRE "reservation:order:$OID" 5
+   NOW_PLUS_5S=$(( $(date +%s%3N) + 5000 ))
+   docker compose exec redis redis-cli ZADD reservation:deadlines \
+     "$NOW_PLUS_5S" "$OID:1:1"
+
+3. Wait 15s (expiry + one sweeper tick):
+   sleep 15
+   # GET stock:product:1 -> 5  (unit returned)
+   # EXISTS reservation:order:$OID -> 0
+   # ZRANGE reservation:deadlines 0 -1 -> empty
+
+4. Confirm-path check:
+   docker compose exec redis redis-cli SET stock:product:1 5
+   RESP=$(curl -s -X POST localhost:8080/flash-sale/1/checkout)
+   OID=$(echo "$RESP" | jq -r .orderId)
+   curl -s -X POST "localhost:8080/flash-sale/$OID/confirm"
+   # After 15s wait, stock should still be 4 (not released)

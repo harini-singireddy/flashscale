@@ -133,3 +133,70 @@ semantic — the caller knows the order is not reserving stock anymore.
   Kafka). For 4D, the reservation is Redis-only; a Redis restart loses it.
 - Confirmation only deletes the Redis key. Day 6 will also write the order
   row to Postgres.
+
+## The sweeper: releasing stock on expiry (sub-task 4D-iii)
+
+### The problem
+Redis deletes the reservation key when TTL expires. But nothing increments
+the stock counter back. The unit is lost forever — catastrophic during a
+flash sale where abandoned carts are common.
+
+### The design
+Every reservation writes TWO Redis keys:
+  SET  reservation:order:{orderId}   "productId:qty"   EX 300
+  ZADD reservation:deadlines         <expiryMs>  "{orderId}:{productId}:{qty}"
+
+reservation:deadlines is a sorted set. The score is expiry epoch milliseconds,
+so it acts as a chronological priority queue. The member contains everything
+the sweeper needs: orderId, productId, qty.
+
+ReservationSweeper runs every 60s and:
+  - ZRANGEBYSCORE reservation:deadlines -inf <now>  -> expired entries
+  - For each: INCRBY stock:product:{productId} {qty}
+             DEL reservation:order:{orderId}   (in case TTL hasn't fired yet)
+             ZREM reservation:deadlines "{member}"
+  - Log the release
+
+### Confirm must ZREM
+When a buyer confirms (pays), we must remove BOTH the reservation key AND
+the deadline entry. Without ZREM, the sweeper would later release the stock
+of a real sale, double-selling the same unit. This is the most common bug
+in reservation systems; the confirm path's ZREM is what makes it correct.
+
+### Why a sorted set and not SCAN
+By the time a reservation key has expired, Redis has deleted it. The value
+is gone. SCAN over reservation:order:* sees nothing — you can't release
+stock you can't identify. The sorted set persists what you need.
+
+Also, ZRANGEBYSCORE is O(log N + M) per sweep (M = number of expired
+entries). SCAN is O(total keys). For 100k reservations, the sorted set is
+far cheaper.
+
+### The full lifecycle
+  Active    -> Confirm  -> sale is final; stock stays decremented
+  Active    -> Expire   -> sweeper runs; stock incremented back
+  Active    -> anything else is not a valid state
+
+### Known gap (documented, fixed by Day 5)
+If the app crashes between INCRBY and ZREM, the next sweep re-releases the
+same stock — a double release. Idempotency keys (Day 5) close this window.
+The current implementation is correct under normal operation but not under
+process crash mid-sweep.
+
+## Proof
+Setup: stock=5, create a reservation with 5s TTL, rescore its deadline entry
+to (now+5s), wait 15s. The sweeper runs once; stock returns to 5.
+
+Confirmed reservation: stock stays at 4 (sale is final); deadline entry
+removed by confirm, so sweeper does not touch it.
+
+## Interview talking points
+- "I use a Redis sorted set as a deadline queue: score = expiry timestamp,
+  member = orderId:productId:qty. The sweeper pops expired entries and
+  releases stock. This works even after Redis deletes the reservation key,
+  because the member carries everything the sweeper needs."
+- "Confirm must ZREM the deadline entry, or the sweeper will double-release.
+  That's the failure mode I designed against from day one."
+- "Known gap: a process crash between INCRBY and ZREM can double-release;
+  idempotency keys fix that. I documented the gap rather than pretending
+  it doesn't exist."

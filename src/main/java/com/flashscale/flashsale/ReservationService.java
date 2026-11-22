@@ -13,6 +13,7 @@ public class ReservationService {
 
     private static final Logger log = LoggerFactory.getLogger(ReservationService.class);
     private static final String KEY_PREFIX = "reservation:order:";
+    private static final String DEADLINES_KEY = "reservation:deadlines";
     private static final Duration TTL = Duration.ofMinutes(5);
 
     private final StringRedisTemplate redis;
@@ -25,30 +26,56 @@ public class ReservationService {
         return KEY_PREFIX + orderId;
     }
 
+    public static String member(String orderId, Long productId, int qty) {
+        return orderId + ":" + productId + ":" + qty;
+    }
+
     /**
-     * Writes a reservation for (productId, qty) with a 5-minute TTL.
-     * The value encodes both productId and qty so the sweeper can release
-     * the correct amount when the reservation expires.
+     * Writes reservation:order:{id} = productId:qty with TTL 5min, and
+     * records reservation:deadlines with score = expiryMs and member =
+     * "{orderId}:{productId}:{qty}" so the sweeper can release the stock
+     * even after the reservation key has expired.
      */
     public String reserve(Long productId, int qty) {
         String orderId = UUID.randomUUID().toString();
         String key = key(orderId);
         String value = productId + ":" + qty;
+        long expiryMs = System.currentTimeMillis() + TTL.toMillis();
+
         redis.opsForValue().set(key, value, TTL);
+        redis.opsForZSet().add(DEADLINES_KEY, member(orderId, productId, qty), expiryMs);
+
         log.info("Reserved {} for order {} (expires in {}s)", value, orderId, TTL.getSeconds());
         return orderId;
     }
 
+    /**
+     * Confirms a reservation: deletes both the reservation key AND the
+     * deadline entry. Without the ZREM, the sweeper would later release
+     * stock for a sale that actually happened (double-sell).
+     *
+     * Returns true if a reservation was found and removed.
+     */
     public boolean confirm(String orderId) {
         String key = key(orderId);
-        Boolean deleted = redis.delete(key);
-        return Boolean.TRUE.equals(deleted);
+        String value = redis.opsForValue().get(key);
+        if (value == null) {
+            return false;
+        }
+
+        // value is "productId:qty"; parse to reconstruct the deadline member
+        String[] parts = value.split(":");
+        Long productId = Long.parseLong(parts[0]);
+        int qty = Integer.parseInt(parts[1]);
+        String member = member(orderId, productId, qty);
+
+        redis.delete(key);
+        redis.opsForZSet().remove(DEADLINES_KEY, member);
+
+        log.info("Confirmed order {} (removed reservation and deadline entry)", orderId);
+        return true;
     }
 
-    /**
-     * Reads the reservation value, or null if it doesn't exist / expired.
-     * Returns [productId, qty] as a two-element array, or null.
-     */
     public String getReservationValue(String orderId) {
         return redis.opsForValue().get(key(orderId));
     }
