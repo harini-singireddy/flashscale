@@ -185,3 +185,43 @@ Setup:
    # 5 x 200, 5 x 409
    docker compose exec redis redis-cli GET stock:product:1
    # "0"
+
+## Reservation creation (sub-task 4D-i)
+
+Setup:
+  docker compose exec redis redis-cli SET stock:product:1 5
+
+1. Checkout:
+   curl -s -X POST localhost:8080/flash-sale/1/checkout
+   # 200 { orderId, productId:1, remainingStock:4, expiresInSeconds:300 }
+
+2. Reservation exists:
+   docker compose exec redis redis-cli KEYS 'reservation:order:*'
+   docker compose exec redis redis-cli GET reservation:order:{orderId}
+   # "1:1"
+   docker compose exec redis redis-cli TTL reservation:order:{orderId}
+   # ~300
+
+3. Stock decremented:
+   docker compose exec redis redis-cli GET stock:product:1
+   # "4"
+
+4. Confirm:
+   curl -s -X POST localhost:8080/flash-sale/{orderId}/confirm
+   # 200 { status: "CONFIRMED" }
+   docker compose exec redis redis-cli EXISTS reservation:order:{orderId}
+   # 0
+
+5. Confirm again:
+   curl -s -X POST localhost:8080/flash-sale/{orderId}/confirm
+   # 410 { status: "EXPIRED_OR_UNKNOWN" }
+
+## TTL expiry alone is not enough
+
+  # Shorten the TTL for testing:
+  docker compose exec redis redis-cli EXPIRE reservation:order:{orderId} 5
+  sleep 6
+  docker compose exec redis redis-cli EXISTS reservation:order:{orderId}
+  # 0 (Redis deleted it)
+  docker compose exec redis redis-cli GET stock:product:1
+  # "4" — the stock was NOT released. 4D-iii (the sweeper) fixes this.

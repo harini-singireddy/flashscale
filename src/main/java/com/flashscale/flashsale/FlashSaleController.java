@@ -11,9 +11,11 @@ import java.util.Map;
 public class FlashSaleController {
 
     private final FlashSaleService service;
+    private final ReservationService reservations;
 
-    public FlashSaleController(FlashSaleService service) {
+    public FlashSaleController(FlashSaleService service, ReservationService reservations) {
         this.service = service;
+        this.reservations = reservations;
     }
 
     @PostMapping("/{productId}/checkout")
@@ -21,11 +23,23 @@ public class FlashSaleController {
             @PathVariable Long productId,
             @RequestParam(defaultValue = "1") int qty) {
 
-        long remaining = service.checkout(productId, qty);
+        var result = service.checkout(productId, qty);
         return ResponseEntity.ok(Map.of(
-                "productId", productId,
-                "remainingStock", remaining
+                "orderId", result.orderId(),
+                "productId", result.productId(),
+                "remainingStock", result.remainingStock(),
+                "expiresInSeconds", result.expiresInSeconds()
         ));
+    }
+
+    @PostMapping("/{orderId}/confirm")
+    public ResponseEntity<Map<String, Object>> confirm(@PathVariable String orderId) {
+        boolean confirmed = reservations.confirm(orderId);
+        if (confirmed) {
+            return ResponseEntity.ok(Map.of("orderId", orderId, "status", "CONFIRMED"));
+        }
+        return ResponseEntity.status(HttpStatus.GONE)
+                .body(Map.of("orderId", orderId, "status", "EXPIRED_OR_UNKNOWN"));
     }
 
     @ExceptionHandler(SoldOutException.class)

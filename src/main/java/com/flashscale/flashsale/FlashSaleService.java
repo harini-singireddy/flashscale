@@ -15,21 +15,17 @@ public class FlashSaleService {
 
     private final StringRedisTemplate redis;
     private final DefaultRedisScript<Long> stockDeductScript;
+    private final ReservationService reservations;
 
     public FlashSaleService(StringRedisTemplate redis,
-                            DefaultRedisScript<Long> stockDeductScript) {
+                            DefaultRedisScript<Long> stockDeductScript,
+                            ReservationService reservations) {
         this.redis = redis;
         this.stockDeductScript = stockDeductScript;
+        this.reservations = reservations;
     }
 
-    /**
-     * Atomically check-and-decrement stock for the given product.
-     *
-     * @return remaining stock after deduction (>= 0)
-     * @throws SoldOutException        if there isn't enough stock
-     * @throws StockNotSeededException if the counter key doesn't exist
-     */
-    public long checkout(Long productId, int qty) {
+    public CheckoutResult checkout(Long productId, int qty) {
         String key = StockService.key(productId);
         Long result = redis.execute(
                 stockDeductScript,
@@ -48,7 +44,11 @@ public class FlashSaleService {
             throw new SoldOutException("Not enough stock for product " + productId);
         }
 
-        log.info("Checkout OK: {} (requested {}), remaining {}", key, qty, result);
-        return result;
+        String orderId = reservations.reserve(productId, qty);
+        log.info("Checkout OK: {} (requested {}), remaining {}, order {}",
+                key, qty, result, orderId);
+        return new CheckoutResult(orderId, productId, result, 300);
     }
+
+    public record CheckoutResult(String orderId, Long productId, long remainingStock, long expiresInSeconds) {}
 }

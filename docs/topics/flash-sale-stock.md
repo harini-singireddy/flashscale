@@ -95,3 +95,41 @@ never negative. The k6 proof (4E) is the full version of this test.
   requests against 5 units gives exactly 5 successes, counter lands on 0."
 - "The k6 test (Day 10) will fire 1,000 concurrent checkouts against 100
   units and assert exactly 100 succeed, 0 oversells, 0 500s."
+
+## Reservation with TTL (sub-task 4D-i)
+
+On successful checkout, a reservation key is written:
+  reservation:order:{orderId} = productId:qty   (TTL = 5 min)
+
+orderId is a UUID for now (Kafka assigns real order IDs in Day 6).
+Value encodes both productId and qty so the sweeper can release the right
+amount when the reservation expires.
+
+Why TTL: if the buyer never completes the purchase (payment fails, tab closed,
+network dies), the reservation should not permanently consume stock. Redis
+TTL deletes the key automatically after 5 minutes.
+
+## What TTL alone does NOT do
+Redis deletes the key on expiry, but it does NOT increment the stock counter.
+Without an additional mechanism, the stock is lost. That's what the sweeper
+(4D-iii) provides.
+
+This is the difference between "the reservation expires" and "the stock is
+released." They sound like the same thing but are not. 4D-i builds the
+foundation; 4D-iii builds the release.
+
+## Confirm path
+POST /flash-sale/{orderId}/confirm deletes the reservation.
+  200 CONFIRMED         - reservation existed, deleted
+  410 EXPIRED_OR_UNKNOWN - reservation already gone (expired, or never existed)
+
+Idempotent: the second confirm returns 410 but no error. That's the correct
+semantic — the caller knows the order is not reserving stock anymore.
+
+## Trade-offs / what I would change in production
+- 5-minute TTL is a trade-off: shorter = stock returns faster, but less time
+  for the buyer to pay. Longer = buyer-friendly, but stock sits idle.
+- orderId is not persisted anywhere yet (Day 6 writes it to Postgres via
+  Kafka). For 4D, the reservation is Redis-only; a Redis restart loses it.
+- Confirmation only deletes the Redis key. Day 6 will also write the order
+  row to Postgres.
