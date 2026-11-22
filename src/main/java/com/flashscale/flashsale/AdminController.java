@@ -15,27 +15,28 @@ public class AdminController {
         this.redis = redis;
     }
 
-    /**
-     * Resets the stock counter and clears all reservations.
-     * Test-only endpoint: not intended for production.
-     */
     @PostMapping("/stock/{productId}/reset")
     public Map<String, Object> reset(@PathVariable Long productId,
                                       @RequestParam int value) {
         String stockKey = StockService.key(productId);
         redis.opsForValue().set(stockKey, String.valueOf(value));
 
-        // Clear all reservation keys and deadline entries so the test starts clean
         var reservationKeys = redis.keys("reservation:order:*");
         if (reservationKeys != null && !reservationKeys.isEmpty()) {
             redis.delete(reservationKeys);
         }
         redis.delete("reservation:deadlines");
 
+        var idemKeys = redis.keys("idempotency:*");
+        if (idemKeys != null && !idemKeys.isEmpty()) {
+            redis.delete(idemKeys);
+        }
+
         return Map.of(
                 "productId", productId,
                 "stock", value,
-                "reservationsCleared", reservationKeys == null ? 0 : reservationKeys.size()
+                "reservationsCleared", reservationKeys == null ? 0 : reservationKeys.size(),
+                "idempotencyKeysCleared", idemKeys == null ? 0 : idemKeys.size()
         );
     }
 
