@@ -290,3 +290,13 @@ Note: k6's default http_req_failed shows 89.82% because 409 is counted as
 - Idempotency under retry (Day 5 — same key twice must yield one sale)
 - Multi-node Redis or Redis failover
 - Read-path behavior under the same load (catalog caching is tested separately)
+
+## Idempotency service unit tests (sub-task 5A)
+
+IdempotencyServiceTest:
+1. firstAcquireSucceedsSecondReturnsInFlight
+   - Two acquires with the same key and fingerprint: ACQUIRED then IN_FLIGHT
+2. afterStoreResultSecondAcquireReturnsCachedResponse
+   - acquire -> storeResult -> acquire: ACQUIRED then CACHED, response matches
+3. mismatchedFingerprintThrows
+   - acquire(k, "1:1") then acquire(k, "2:1") -> IdempotencyKeyMismatchException
