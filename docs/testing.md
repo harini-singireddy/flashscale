@@ -257,3 +257,36 @@ Setup:
    OID=$(echo "$RESP" | jq -r .orderId)
    curl -s -X POST "localhost:8080/flash-sale/$OID/confirm"
    # After 15s wait, stock should still be 4 (not released)
+
+## Flash-sale concurrency proof (sub-task 4E)
+
+### Setup
+    curl -s -X POST 'localhost:8080/admin/stock/1/reset?value=100'
+    # stock:product:1 = 100; reservation keys cleared
+
+### Run
+    docker compose --profile loadtest run --rm -T k6 run /scripts/flash-sale.js
+
+### Observed thresholds (all green)
+    flash_sale_success   ✓ count==100
+    flash_sale_sold_out  ✓ count==900
+    flash_sale_error     ✓ count==0
+
+    final Redis stock: 0
+
+Note: k6's default http_req_failed shows 89.82% because 409 is counted as
+"failed". The custom counters are the real proof: 100 success, 900 sold out,
+0 server errors.
+
+### What this proves
+- The Lua script's check-and-decrement is atomic under 1,000 concurrent VUs
+- No oversells: exactly 100 units sold against 100 units of stock
+- No server errors under load
+- The reservation + deadline-queue machinery works at load
+
+### What this does NOT prove
+- Payment capture (200 means "reserved", not "paid")
+- Durable order persistence (Day 6 — Kafka writes orders to Postgres)
+- Idempotency under retry (Day 5 — same key twice must yield one sale)
+- Multi-node Redis or Redis failover
+- Read-path behavior under the same load (catalog caching is tested separately)

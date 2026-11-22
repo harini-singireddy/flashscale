@@ -1,5 +1,9 @@
 # FlashScale
 
+**Proven under load**: 1,000 concurrent checkouts against 100 items →
+exactly 100 succeed, 900 sold out, 0 server errors, final stock 0.
+See [docs/testing.md](docs/testing.md#flash-sale-concurrency-proof-sub-task-4e).
+
 A high-throughput e-commerce core with a read-heavy catalog and write-contention
 flash-sale checkout, built to prove what breaks under traffic and how to fix it.
 
@@ -13,7 +17,7 @@ Stack: Spring Boot 3.5, Java 21, PostgreSQL 16, Redis 7, Kafka, k6, Prometheus/G
 | Docker Compose (PG + Redis) | done |
 | Catalog + Redis cache-aside | done |
 | Read-replica routing + lag proof + lag demo + fallback | done |
-| Flash-sale atomic stock + reservation TTL + sweeper | in progress — 4A–4D-iii done |
+| Flash-sale atomic stock + reservation TTL + sweeper | done |
 | Idempotency | pending |
 | Kafka async orders + DLT | pending |
 | Rate limiting + fallback | pending |
