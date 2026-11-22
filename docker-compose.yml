@@ -50,6 +50,16 @@ services:
       timeout: 3s
       retries: 20
 
+  k6:
+    image: grafana/k6:latest
+    container_name: flashscale-k6
+    profiles: [ "loadtest" ]
+    volumes:
+      - ./loadtest:/scripts:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: "no"
+
 volumes:
   pgprimary:
   pgreplica:
