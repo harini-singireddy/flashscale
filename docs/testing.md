@@ -141,3 +141,19 @@ Configured recovery_min_apply_delay=3000ms on the replica.
    curl -s -o /dev/null -w "%{http_code} in %{time_total}s\n" \
      localhost:8080/products/1/slow
    # 200 in ~2.0s — back on replica
+
+## Stock counter seeded in Redis (sub-task 4A)
+
+1. Start the app; check the log:
+   "Seeded stock:product:1 = 100"
+   "Seeded stock:product:2 = 500"
+
+2. Verify in Redis:
+   docker exec flashscale-redis redis-cli GET stock:product:1    # 100
+   docker exec flashscale-redis redis-cli GET stock:product:2    # 500
+
+3. Idempotent seed:
+   docker exec flashscale-redis redis-cli SET stock:product:1 37
+   # restart the app
+   docker exec flashscale-redis redis-cli GET stock:product:1    # 37 (not 100)
+   # log shows "already exists, not overwriting"
