@@ -49,3 +49,49 @@ units twice.
   would oversell."
 - "The DB and Redis counters can intentionally diverge during a sale; the
   DB holds the catalog, Redis holds the live state."
+
+## HTTP endpoint (sub-task 4C)
+
+POST /flash-sale/{productId}/checkout?qty=1
+
+Maps the Lua script's return codes to HTTP:
+  >= 0  -> 200 OK   { productId, remainingStock }
+  -1    -> 409 Conflict { error: "SOLD_OUT" }
+  -2    -> 500 Internal Server Error { error: "STOCK_NOT_SEEDED" }
+
+Why 409 for sold-out: the request conflicts with the current resource state
+(no stock). It is not a client error (the request is well-formed), and it is
+not "not found" (the product exists). 409 tells the client "try later or
+give up" — the correct semantic for a flash sale.
+
+Why 500 for not-seeded: a missing counter key is a server-side bug (seeder
+didn't run, key was deleted). It is not the client's fault, and the client
+cannot fix it by changing the request. 500 is honest.
+
+## How the service uses the script
+FlashSaleService.checkout calls redis.execute(stockDeductScript, [key], qty).
+The DefaultRedisScript bean is loaded from src/main/resources/lua/ via
+ClassPathResource, so the same file is used in tests, in the IDE, in a JAR,
+and in a container.
+
+## Concurrency proof at the HTTP layer
+  docker compose exec redis redis-cli SET stock:product:1 5
+  for i in $(seq 1 10); do
+    curl -s -o /dev/null -w "%{http_code}\n" \
+      -X POST localhost:8080/flash-sale/1/checkout &
+  done
+  wait | sort | uniq -c
+  # 5 x 200, 5 x 409
+  docker compose exec redis redis-cli GET stock:product:1
+  # "0"
+
+Exactly 5 of 10 concurrent HTTP requests succeed; the counter lands on 0,
+never negative. The k6 proof (4E) is the full version of this test.
+
+## Interview talking points
+- "The endpoint maps three Lua return codes to three HTTP statuses:
+  200 success, 409 sold out, 500 not-seeded."
+- "I proved atomicity at both the Redis and HTTP layers: 10 concurrent
+  requests against 5 units gives exactly 5 successes, counter lands on 0."
+- "The k6 test (Day 10) will fire 1,000 concurrent checkouts against 100
+  units and assert exactly 100 succeed, 0 oversells, 0 500s."

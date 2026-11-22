@@ -157,3 +157,31 @@ Configured recovery_min_apply_delay=3000ms on the replica.
    # restart the app
    docker exec flashscale-redis redis-cli GET stock:product:1    # 37 (not 100)
    # log shows "already exists, not overwriting"
+
+## HTTP checkout endpoint (sub-task 4C)
+
+Setup:
+  docker compose exec redis redis-cli SET stock:product:1 5
+
+1. Success:
+   curl -s -X POST localhost:8080/flash-sale/1/checkout
+   # 200 { productId:1, remainingStock:4 }
+
+2. Sold out (after counter reaches 0):
+   curl -s -X POST localhost:8080/flash-sale/1/checkout
+   # 409 { error:"SOLD_OUT" }
+
+3. Not seeded:
+   docker compose exec redis redis-cli DEL stock:product:1
+   curl -s -X POST localhost:8080/flash-sale/1/checkout
+   # 500 { error:"STOCK_NOT_SEEDED" }
+
+4. HTTP-level concurrency (5 units, 10 parallel requests):
+   for i in $(seq 1 10); do
+     curl -s -o /dev/null -w "%{http_code}\n" \
+       -X POST localhost:8080/flash-sale/1/checkout &
+   done
+   wait | sort | uniq -c
+   # 5 x 200, 5 x 409
+   docker compose exec redis redis-cli GET stock:product:1
+   # "0"
