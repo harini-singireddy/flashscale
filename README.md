@@ -35,3 +35,7 @@ Stack: Spring Boot 3.5, Java 21, PostgreSQL 16, Redis 7, Kafka, k6, Prometheus/G
 - Testing proofs: docs/testing.md
 - Design decisions (ADRs): docs/decisions/
 - Topics explained: docs/topics/
+
+## Reproducible tests
+
+- Idempotency: `./scripts/test-idempotency.sh` (see [scripts/README.md](scripts/README.md))

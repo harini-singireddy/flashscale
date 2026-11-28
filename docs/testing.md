@@ -300,3 +300,11 @@ IdempotencyServiceTest:
    - acquire -> storeResult -> acquire: ACQUIRED then CACHED, response matches
 3. mismatchedFingerprintThrows
    - acquire(k, "1:1") then acquire(k, "2:1") -> IdempotencyKeyMismatchException
+
+## Idempotency test script (sub-task 5C)
+
+    ./scripts/test-idempotency.sh
+
+Runs seven scenarios (header required, first request, replay, different
+key, same-key-different-body, sold-out, sold-out replay) with 21 assertions.
+Exits 0 on success, 1 on failure. Requires the stack up and the app running.
