@@ -61,3 +61,56 @@ exhausted retries to orders.created.DLT so the partition can move on.
   DefaultErrorHandler bounds those retries and adds a DLT."
 - "The consumer group lag shows whether it is caught up. Non-zero lag means
   the consumer is stuck retrying something — the app log will show what."
+
+## Full-pipeline load proof (sub-task 6E)
+
+loadtest/flash-sale-async-orders.js fires 500 concurrent checkouts through
+the full pipeline:
+
+    HTTP /checkout -> Redis reservation -> Kafka publish -> consumer -> Postgres INSERT
+
+The test asserts:
+- checkout_success == 500 (all 500 unique keys succeeded)
+- checkout_sold_out == 0 (stock was sufficient)
+- checkout_error == 0 (no 500s, no timeouts)
+- Final count in Postgres == 500 (every event was consumed and inserted)
+
+### Determinism
+- setup() clears the orders table and resets stock to 500. No state from a
+  previous run affects the count.
+- Each VU uses a unique Idempotency-Key ("async-test-{vuId}"), so every
+  request is a first request, not a replay.
+- teardown() waits 5 seconds before querying the count. The consumer is
+  asynchronous; 5s is generous for 500 events (it typically drains in <1s).
+
+### What this proves
+- The Kafka producer handles 500 concurrent publishes without loss
+- The consumer keeps up: it drains the 500 events within 5s
+- The unique constraint on idempotency_key works under concurrent inserts
+  (no duplicate rows)
+- The HTTP path stays fast (p95 < 100ms): the fire-and-forget publish really
+  is fire-and-forget
+
+### What this does NOT prove
+- Kafka broker failure handling: single broker, replication-factor=1, no
+  failover
+- Consumer retries on transient failures: the consumer catches
+  DataIntegrityViolationException (duplicates) but other exceptions
+  propagate infinitely (Day 7 adds bounded retry + DLT)
+- Multi-instance producer/consumer: single app, single consumer group member
+- Exactly-once semantics: Kafka is at-least-once; dedup is the DB
+  constraint, not a transactional guarantee
+
+### The negative test
+Stop the app (which stops the consumer), run the k6 test, and teardown will
+fail with "Expected 500 orders but found 0". That proves the test actually
+catches missing rows — a test that can only pass is not a test.
+
+## Interview talking points
+- "The k6 test fires 500 concurrent checkouts through HTTP, Redis, Kafka,
+  and Postgres, and asserts exactly 500 rows in Postgres. HTTP latency
+  stayed in the low milliseconds because the publish is fire-and-forget."
+- "The test would fail if the consumer were down — I proved this by stopping
+  the app and re-running. A green test that can't fail is meaningless."
+- "The consumer lag metric is 0 after the test: the consumer caught up and
+  committed all offsets."

@@ -1,5 +1,6 @@
 package com.flashscale.flashsale;
 
+import com.flashscale.order.OrderRepository;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.web.bind.annotation.*;
 
@@ -10,14 +11,16 @@ import java.util.Map;
 public class AdminController {
 
     private final StringRedisTemplate redis;
+    private final OrderRepository orders;
 
-    public AdminController(StringRedisTemplate redis) {
+    public AdminController(StringRedisTemplate redis, OrderRepository orders) {
         this.redis = redis;
+        this.orders = orders;
     }
 
     @PostMapping("/stock/{productId}/reset")
     public Map<String, Object> reset(@PathVariable Long productId,
-                                      @RequestParam int value) {
+                                     @RequestParam int value) {
         String stockKey = StockService.key(productId);
         redis.opsForValue().set(stockKey, String.valueOf(value));
 
@@ -47,5 +50,19 @@ public class AdminController {
                 "productId", productId,
                 "stock", v == null ? null : Integer.parseInt(v)
         );
+    }
+
+    /** Test-only: returns how many order rows exist in Postgres. */
+    @GetMapping("/orders/count")
+    public Map<String, Object> orderCount() {
+        return Map.of("count", orders.count());
+    }
+
+    /** Test-only: clears the orders table between tests. */
+    @DeleteMapping("/orders")
+    public Map<String, Object> clearOrders() {
+        long before = orders.count();
+        orders.deleteAll();
+        return Map.of("deleted", before);
     }
 }

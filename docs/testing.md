@@ -392,3 +392,31 @@ agree. Any disagreement indicates a specific failure mode:
 
 This proves the consumer persists each event exactly once (under
 at-least-once delivery) and commits offsets for duplicates.
+
+## Full async pipeline under load (sub-task 6E)
+
+    docker compose --profile loadtest run --rm -T k6 run /scripts/flash-sale-async-orders.js
+
+Shape:
+- 500 VUs, 1 iteration each, POST /flash-sale/1/checkout
+- Unique Idempotency-Key per VU
+- setup clears orders + resets stock to 500
+- teardown waits 5s then asserts count == 500
+
+Expected:
+- checkout_success == 500
+- checkout_sold_out == 0
+- checkout_error == 0
+- "Final order count in Postgres: 500"
+- All thresholds green
+
+Independent verification:
+  SELECT count(*) FROM orders;                          -> 500
+  KEYS 'reservation:order:*' | wc -l                    -> 500
+  GET stock:product:1                                   -> "0"
+  kafka-consumer-groups.sh --describe --group ...       -> LAG = 0
+  SELECT count(DISTINCT idempotency_key) FROM orders;   -> 500
+
+Negative test (the test can actually fail):
+  Stop the app, rerun the k6 test: teardown throws "Expected 500 orders but
+  found 0", k6 exits non-zero.
