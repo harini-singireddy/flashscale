@@ -55,7 +55,7 @@ public class FlashSaleController {
         }
 
         try {
-            var result = service.checkout(productId, qty);
+            var result = service.checkout(productId, qty, idempotencyKey);
             String body = toJson(Map.of(
                     "orderId", result.orderId(),
                     "productId", result.productId(),

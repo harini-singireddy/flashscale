@@ -1,5 +1,6 @@
 package com.flashscale.flashsale;
 
+import com.flashscale.order.OrderEventPublisher;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -17,15 +18,19 @@ public class FlashSaleService {
     private final DefaultRedisScript<Long> stockDeductScript;
     private final ReservationService reservations;
 
+    private final OrderEventPublisher publisher;
+
     public FlashSaleService(StringRedisTemplate redis,
                             DefaultRedisScript<Long> stockDeductScript,
-                            ReservationService reservations) {
+                            ReservationService reservations,
+                            OrderEventPublisher publisher) {
         this.redis = redis;
         this.stockDeductScript = stockDeductScript;
         this.reservations = reservations;
+        this.publisher = publisher;
     }
 
-    public CheckoutResult checkout(Long productId, int qty) {
+    public CheckoutResult checkout(Long productId, int qty, String idempotencyKey) {
         String key = StockService.key(productId);
         Long result = redis.execute(
                 stockDeductScript,
@@ -45,6 +50,17 @@ public class FlashSaleService {
         }
 
         String orderId = reservations.reserve(productId, qty);
+
+        // NEW: publish the order event to Kafka (fire-and-forget)
+        try {
+            publisher.publish(orderId, productId, qty, idempotencyKey);
+        } catch (Exception e) {
+            // Log but do NOT fail the checkout: the reservation already succeeded.
+            // Day 7 adds durable retry for the publish failure case.
+            log.error("OrderEvent publish failed after reservation for orderId={}: {}",
+                    orderId, e.getMessage(), e);
+        }
+
         log.info("Checkout OK: {} (requested {}), remaining {}, order {}",
                 key, qty, result, orderId);
         return new CheckoutResult(orderId, productId, result, 300);
