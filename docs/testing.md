@@ -308,3 +308,51 @@ IdempotencyServiceTest:
 Runs seven scenarios (header required, first request, replay, different
 key, same-key-different-body, sold-out, sold-out replay) with 21 assertions.
 Exits 0 on success, 1 on failure. Requires the stack up and the app running.
+
+## Idempotency under load (sub-task 5D)
+
+### Setup
+  POST /admin/stock/1/reset?value=500
+  -> stock:product:1 = 500
+  -> reservation:order:* and idempotency:* cleared
+
+### Run
+  docker compose --profile loadtest run --rm -T k6 run /scripts/flash-sale-idempotency.js
+
+### Load shape
+  1000 VUs, 1 iteration each, POST /flash-sale/1/checkout
+  Each VU uses key = "key-{(vuId - 1) % 500}"
+  => 500 unique keys, each used exactly twice
+
+### Thresholds (all must pass)
+  idempotency_first_requests == 500    (first request per key -> new order)
+  idempotency_replays       == 500     (second request per key -> cached)
+  idempotency_server_errors == 0
+  teardown asserts final stock == 0
+
+### Independent verification (four signals)
+1. GET stock:product:1                 -> "0"
+2. KEYS 'idempotency:*'   | wc -l      -> 500
+3. KEYS 'reservation:order:*' | wc -l  -> 500
+4. Distinct orderIds across all cached responses -> 500
+
+Each signal is a different aspect of the same property. All four must
+agree. Any disagreement indicates a specific failure mode:
+- stock negative -> double decrement (Lua script or reservation broken)
+- stock positive -> some requests did not run (idempotency treated them all
+  as replays, or the reset leaked from a prior run)
+- >500 idempotency keys -> deduplication missed (each request created its own key)
+- <500 idempotency keys -> keys overwrote each other (state collision)
+- >500 reservations -> double-reservation (idempotency allowed a duplicate)
+- <500 distinct orderIds -> cached responses contain duplicates
+
+### What this proves
+- Idempotency holds under 1000-way concurrency, not just sequential curl
+- Duplicate keys return cached responses, not new orders
+- Total stock consumed == total unique intents (500)
+
+### What this does NOT prove
+- Cross-node idempotency: single Redis, no cluster
+- Idempotency across app restarts: Redis-only store; Day 6's Postgres
+  unique constraint closes that gap
+- Payment correctness: 200 means reserved, not charged

@@ -18,7 +18,7 @@ Stack: Spring Boot 3.5, Java 21, PostgreSQL 16, Redis 7, Kafka, k6, Prometheus/G
 | Catalog + Redis cache-aside | done |
 | Read-replica routing + lag proof + lag demo + fallback | done |
 | Flash-sale atomic stock + reservation TTL + sweeper | done |
-|Idempotency (Idempotency-Key + Redis SET NX) | in progress — 5A done |
+|Idempotency (Idempotency-Key + Redis SET NX) | done |
 | Kafka async orders + DLT | pending |
 | Rate limiting + fallback | pending |
 | Observability (Prom/Grafana) | pending |
@@ -39,3 +39,7 @@ Stack: Spring Boot 3.5, Java 21, PostgreSQL 16, Redis 7, Kafka, k6, Prometheus/G
 ## Reproducible tests
 
 - Idempotency: `./scripts/test-idempotency.sh` (see [scripts/README.md](scripts/README.md))
+
+**Retry-safe under load**: 1,000 concurrent checkouts with 500
+unique Idempotency-Keys → exactly 500 sales, 500 cached replays, 0 server
+errors, final stock 0. See [docs/testing.md](docs/testing.md#idempotency-under-load-sub-task-5d).
