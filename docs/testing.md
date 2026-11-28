@@ -420,3 +420,24 @@ Independent verification:
 Negative test (the test can actually fail):
   Stop the app, rerun the k6 test: teardown throws "Expected 500 orders but
   found 0", k6 exits non-zero.
+
+## Durability proof: Redis restart (sub-task 6F)
+
+After 6E (500 orders in Postgres, 500 reservations in Redis):
+
+Before restart:
+  SELECT count(*) FROM orders;                    -> 500
+  KEYS 'reservation:order:*' | wc -l              -> 500
+  GET stock:product:1                             -> "0"
+
+docker compose restart redis
+
+After restart:
+  KEYS 'reservation:order:*' | wc -l              -> 0
+  GET stock:product:1                             -> (nil)
+  KEYS 'idempotency:*' | wc -l                    -> 0
+
+  SELECT count(*) FROM orders;                    -> 500  (STILL THERE)
+
+Conclusion: orders survive Redis failure; ephemeral coordination state does
+not. This is the durability split: Redis for speed, Postgres for durability.

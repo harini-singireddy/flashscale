@@ -114,3 +114,49 @@ catches missing rows — a test that can only pass is not a test.
   the app and re-running. A green test that can't fail is meaningless."
 - "The consumer lag metric is 0 after the test: the consumer caught up and
   committed all offsets."
+
+## Durability proof: Redis restart (sub-task 6F)
+
+### What this proves
+Orders live in Postgres, not Redis. Restarting Redis loses ephemeral
+coordination state (reservations, stock counters, idempotency keys) but
+does NOT lose the durable business record (orders).
+
+### The test
+1. Load 500 orders via k6 (sub-task 6E)
+2. Record before-state: 500 orders in Postgres, 500 reservations in Redis,
+   stock = 0, 500 idempotency keys
+3. docker compose restart redis
+4. After restart: Redis has 0 reservations, nil stock, 0 idempotency keys
+5. Postgres still has 500 orders, all rows intact
+
+### Why this works
+- Orders were written to Postgres by the consumer BEFORE the Redis restart
+- Kafka retained the events (no need to replay)
+- Redis held only coordination state (reservations, counters, idempotency)
+- Postgres holds the durable business record
+
+### Trade-offs
+- **Reservations lost on Redis failure**: a buyer mid-window loses their
+  reservation, must retry with a new one (new stock decrement).
+  Mitigation: persist reservations to Postgres on creation (future).
+- **Idempotency keys lost**: a client retry after Redis restart would create
+  a second checkout; the DB unique constraint on idempotency_key catches it
+  and the consumer treats it as a duplicate (no second row).
+  The DB constraint is the final safety net even when Redis forgets.
+- **Stock counters lost**: re-seeded from products.stock on app restart.
+  Acceptable because the DB is the source of truth for "starting stock".
+
+### The one-line summary
+Redis can fail without losing orders, because orders were never in Redis
+to begin with. That's the whole point of putting the durable record in
+Postgres and the coordination state in Redis.
+
+## Interview talking points
+- "I proved durability by restarting Redis after a full load test. Postgres
+  had 500 orders before and after; Redis lost all reservations and stock."
+- "The trade-off: ephemeral state is lost, durable state survives. That's
+  exactly the split I designed for."
+- "If a client retries after Redis restart, the DB unique constraint on
+  idempotency_key catches the duplicate — the DB is the final safety net,
+  not Redis."
