@@ -356,3 +356,39 @@ agree. Any disagreement indicates a specific failure mode:
 - Idempotency across app restarts: Redis-only store; Day 6's Postgres
   unique constraint closes that gap
 - Payment correctness: 200 means reserved, not charged
+
+## OrderEvent consumer (sub-task 6D)
+
+1. Reset stock, empty orders table:
+   curl -X POST 'localhost:8080/admin/stock/1/reset?value=100'
+   docker compose exec postgres-primary psql -U flashscale -d flashscale \
+     -c "DELETE FROM orders;"
+
+2. Checkout with a unique key:
+   curl -H "Idempotency-Key: consumer-test-1" \
+        -X POST localhost:8080/flash-sale/1/checkout
+   -> orderId=ORD-1
+
+3. App log within ~1s:
+   "Order persisted: orderId=ORD-1 eventId=..."
+
+4. Postgres:
+   SELECT order_id, idempotency_key, status FROM orders;
+   -> 1 row: ORD-1 | consumer-test-1 | CREATED
+
+5. Duplicate delivery:
+   Publish a message with the same orderId + idempotencyKey manually via
+   kafka-console-producer.sh.
+
+   App log:
+   "Duplicate OrderEvent ignored: orderId=ORD-1 eventId=manual-dup-1"
+
+   SELECT count(*) FROM orders WHERE order_id = 'ORD-1';
+   -> 1 (not 2)
+
+6. Consumer group lag:
+   kafka-consumer-groups.sh --describe --group flashscale-order-consumer
+   -> LAG = 0 in all partitions
+
+This proves the consumer persists each event exactly once (under
+at-least-once delivery) and commits offsets for duplicates.
