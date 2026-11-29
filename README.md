@@ -19,7 +19,7 @@ Stack: Spring Boot 3.5, Java 21, PostgreSQL 16, Redis 7, Kafka, k6, Prometheus/G
 | Read-replica routing + lag proof + lag demo + fallback | done |
 | Flash-sale atomic stock + reservation TTL + sweeper | done |
 |Idempotency (Idempotency-Key + Redis SET NX) | done |
-| Kafka async orders + DLT | pending |
+| Kafka async orders + DLT | done (one-script proof: valid / DLT / dedup / DB-constraint / post-failure) |
 | Rate limiting + fallback | pending |
 | Observability (Prom/Grafana) | pending |
 | k6 proof: 1000 req / 100 items | pending |

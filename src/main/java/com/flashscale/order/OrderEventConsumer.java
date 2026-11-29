@@ -3,36 +3,40 @@ package com.flashscale.order;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Duration;
 
 @Component
 public class OrderEventConsumer {
 
     private static final Logger log = LoggerFactory.getLogger(OrderEventConsumer.class);
+    private static final String DEDUP_PREFIX = "processed:event:";
+    private static final Duration DEDUP_TTL = Duration.ofDays(7);
 
     private final OrderRepository orders;
+    private final StringRedisTemplate redis;
 
-    public OrderEventConsumer(OrderRepository orders) {
+    public OrderEventConsumer(OrderRepository orders, StringRedisTemplate redis) {
         this.orders = orders;
+        this.redis = redis;
     }
 
-    /**
-     * Reads one OrderEvent and persists the corresponding Order row.
-     *
-     * Under Kafka's at-least-once delivery, the same event may arrive more
-     * than once. The unique constraint on idempotency_key (and order_id)
-     * ensures only the first write succeeds. The duplicate is caught as a
-     * DataIntegrityViolationException and treated as "already processed".
-     *
-     * Any other exception propagates, which means the offset is not committed
-     * and Kafka will redeliver. Day 7 adds retry-with-backoff + DLT so that
-     * a permanently-broken event does not block the partition forever.
-     */
     @KafkaListener(topics = "orders.created", groupId = "flashscale-order-consumer")
     @Transactional
     public void consume(OrderEvent event) {
+        String dedupKey = DEDUP_PREFIX + event.eventId();
+        Boolean first = redis.opsForValue().setIfAbsent(dedupKey, "1", DEDUP_TTL);
+
+        if (!Boolean.TRUE.equals(first)) {
+            log.info("eventId already processed, skipping: orderId={} eventId={}",
+                    event.orderId(), event.eventId());
+            return;
+        }
+
         try {
             Order order = new Order(
                     event.orderId(),
@@ -46,10 +50,8 @@ public class OrderEventConsumer {
             log.info("Order persisted: orderId={} eventId={}",
                     event.orderId(), event.eventId());
         } catch (DataIntegrityViolationException e) {
-            // Kafka delivered the same event twice (expected under at-least-once).
-            // The DB rejected it because order_id and/or idempotency_key already
-            // exists. That's the deduplication working — log and move on.
-            log.warn("Duplicate OrderEvent ignored: orderId={} eventId={}",
+            // DB constraint caught a duplicate (different eventId, same orderId or idempotencyKey)
+            log.warn("Duplicate OrderEvent ignored at DB: orderId={} eventId={}",
                     event.orderId(), event.eventId());
         }
     }
