@@ -454,3 +454,23 @@ not. This is the durability split: Redis for speed, Postgres for durability.
    -> {1, 0, 1}  (refilled)
 5. TTL check:
    redis-cli TTL rate:client:test1  -> positive (~70s)
+
+## Circuit breaker + local fallback (sub-task 8C)
+
+1. Redis up:
+   for i in 1..12 with X-Client-Id=A -> 10 x 200, 2 x 429
+
+2. docker compose stop redis
+
+3. Redis down:
+   for i in 1..12 with X-Client-Id=B -> 10 x 200, 2 x 429 (local fallback)
+   App log: "RateLimit circuit breaker: CLOSED -> OPEN"
+   App log: "Rate limit using LOCAL fallback ..."
+
+4. docker compose start redis
+
+5. Wait 30s (circuit breaker waitDurationInOpenState)
+
+6. Verify recovery:
+   App log: "OPEN -> HALF_OPEN", then "HALF_OPEN -> CLOSED"
+   for i in 1..12 with X-Client-Id=C -> 10 x 200, 2 x 429 (global resumed)

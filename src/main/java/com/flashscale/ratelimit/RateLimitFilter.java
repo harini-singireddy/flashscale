@@ -1,5 +1,8 @@
 package com.flashscale.ratelimit;
 
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -13,6 +16,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.List;
 
 @Component
@@ -21,17 +25,39 @@ public class RateLimitFilter extends OncePerRequestFilter {
 
     private static final Logger log = LoggerFactory.getLogger(RateLimitFilter.class);
     private static final String KEY_PREFIX = "rate:client:";
+    private static final String CB_NAME = "rateLimitRedis";
 
     private final StringRedisTemplate redis;
     private final DefaultRedisScript<List> rateLimitScript;
     private final RateLimitProperties props;
+    private final LocalRateLimiter localFallback;
+    private final CircuitBreaker circuitBreaker;
 
     public RateLimitFilter(StringRedisTemplate redis,
                            DefaultRedisScript<List> rateLimitScript,
-                           RateLimitProperties props) {
+                           RateLimitProperties props,
+                           LocalRateLimiter localFallback) {
         this.redis = redis;
         this.rateLimitScript = rateLimitScript;
         this.props = props;
+        this.localFallback = localFallback;
+
+        CircuitBreakerConfig cbConfig = CircuitBreakerConfig.custom()
+                .failureRateThreshold(50.0f)
+                .minimumNumberOfCalls(2)
+                .slidingWindowSize(10)
+                .waitDurationInOpenState(Duration.ofSeconds(30))
+                .permittedNumberOfCallsInHalfOpenState(2)
+                .build();
+
+        CircuitBreakerRegistry registry = CircuitBreakerRegistry.of(cbConfig);
+        this.circuitBreaker = registry.circuitBreaker(CB_NAME);
+
+        this.circuitBreaker.getEventPublisher()
+                .onStateTransition(event ->
+                        log.warn("RateLimit circuit breaker: {} -> {}",
+                                event.getStateTransition().getFromState(),
+                                event.getStateTransition().getToState()));
     }
 
     @Override
@@ -48,33 +74,11 @@ public class RateLimitFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
 
         String clientId = extractClientId(request);
-        String key = KEY_PREFIX + clientId;
-        long nowMs = System.currentTimeMillis();
+        long[] outcome = decide(clientId);
 
-        List<?> result;
-        try {
-            result = redis.execute(
-                    rateLimitScript,
-                    List.of(key),
-                    String.valueOf(props.getCapacity()),
-                    String.valueOf(props.getRefillPerSecond()),
-                    String.valueOf(nowMs)
-            );
-        } catch (Exception e) {
-            log.warn("Rate limit check failed for client={}: {}", clientId, e.getMessage());
-            chain.doFilter(request, response);
-            return;
-        }
-
-        if (result == null || result.size() < 3) {
-            log.warn("Rate limit script returned unexpected result: {}", result);
-            chain.doFilter(request, response);
-            return;
-        }
-
-        long allowed = ((Number) result.get(0)).longValue();
-        long waitMs = ((Number) result.get(1)).longValue();
-        long remaining = ((Number) result.get(2)).longValue();
+        long allowed = outcome[0];
+        long waitMs = outcome[1];
+        long remaining = outcome[2];
 
         response.setHeader("X-RateLimit-Remaining", String.valueOf(remaining));
 
@@ -91,6 +95,39 @@ public class RateLimitFilter extends OncePerRequestFilter {
         }
 
         chain.doFilter(request, response);
+    }
+
+    private long[] decide(String clientId) {
+        try {
+            return circuitBreaker.executeSupplier(() -> redisCheck(clientId));
+        } catch (Exception e) {
+            log.warn("Rate limit using LOCAL fallback for client={}: {}",
+                    clientId, e.getMessage());
+            return localFallback.tryConsume(
+                    clientId, props.getCapacity(), props.getRefillPerSecond());
+        }
+    }
+
+    private long[] redisCheck(String clientId) {
+        String key = KEY_PREFIX + clientId;
+        long nowMs = System.currentTimeMillis();
+
+        List<?> result = redis.execute(
+                rateLimitScript,
+                List.of(key),
+                String.valueOf(props.getCapacity()),
+                String.valueOf(props.getRefillPerSecond()),
+                String.valueOf(nowMs)
+        );
+
+        if (result == null || result.size() < 3) {
+            throw new IllegalStateException("Unexpected rate limit script result: " + result);
+        }
+        return new long[]{
+                ((Number) result.get(0)).longValue(),
+                ((Number) result.get(1)).longValue(),
+                ((Number) result.get(2)).longValue()
+        };
     }
 
     private String extractClientId(HttpServletRequest request) {
