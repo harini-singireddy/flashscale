@@ -79,3 +79,11 @@ flashscale:
       maximum-pool-size: 20
       minimum-idle: 5
       read-only: true
+
+    rate-limit:
+      enabled: true
+      capacity: 10
+      refill-per-second: 1.0
+      excluded-paths:
+        - /actuator
+        - /admin
