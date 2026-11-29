@@ -441,3 +441,16 @@ After restart:
 
 Conclusion: orders survive Redis failure; ephemeral coordination state does
 not. This is the durability split: Redis for speed, Postgres for durability.
+
+## Rate limiter Lua script (sub-task 8A)
+
+1. Copy script: docker cp src/main/resources/lua/rate_limit.lua flashscale-redis:/tmp/
+2. First request (bucket full):
+   EVAL ... 1 rate:client:test1 10 1 <now_ms>
+   -> {1, 0, 9}  (allowed, wait=0, remaining=9)
+3. Fire 10 more rapidly:
+   -> first 9 return {1, 0, N}, 10th returns {0, wait_ms, 0}
+4. Wait 2s, one more:
+   -> {1, 0, 1}  (refilled)
+5. TTL check:
+   redis-cli TTL rate:client:test1  -> positive (~70s)
