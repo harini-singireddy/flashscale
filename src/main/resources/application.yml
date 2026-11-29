@@ -37,10 +37,12 @@ spring:
       group-id: flashscale-order-consumer
       auto-offset-reset: earliest
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
-      value-deserializer: org.springframework.kafka.support.serializer.JacksonJsonDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
       properties:
+        spring.deserializer.value.delegate.class: org.springframework.kafka.support.serializer.JacksonJsonDeserializer
         spring.json.trusted.packages: "com.flashscale.flashsale,com.flashscale.order"
         spring.json.value.default.type: com.flashscale.order.OrderEvent
+        spring.json.use.type.headers: false
 
 management:
   endpoints:
