@@ -1,5 +1,6 @@
 package com.flashscale.flashsale;
 
+import com.flashscale.observability.MetricsService;
 import com.flashscale.order.OrderEventPublisher;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -17,17 +18,19 @@ public class FlashSaleService {
     private final StringRedisTemplate redis;
     private final DefaultRedisScript<Long> stockDeductScript;
     private final ReservationService reservations;
-
     private final OrderEventPublisher publisher;
+    private final MetricsService metrics;
 
     public FlashSaleService(StringRedisTemplate redis,
                             DefaultRedisScript<Long> stockDeductScript,
                             ReservationService reservations,
-                            OrderEventPublisher publisher) {
+                            OrderEventPublisher publisher,
+                            MetricsService metrics) {
         this.redis = redis;
         this.stockDeductScript = stockDeductScript;
         this.reservations = reservations;
         this.publisher = publisher;
+        this.metrics = metrics;
     }
 
     public CheckoutResult checkout(Long productId, int qty, String idempotencyKey) {
@@ -46,21 +49,20 @@ public class FlashSaleService {
         }
         if (result == -1L) {
             log.info("Sold out: {} (requested {})", key, qty);
+            metrics.checkoutSoldOut();
             throw new SoldOutException("Not enough stock for product " + productId);
         }
 
         String orderId = reservations.reserve(productId, qty);
 
-        // NEW: publish the order event to Kafka (fire-and-forget)
         try {
             publisher.publish(orderId, productId, qty, idempotencyKey);
         } catch (Exception e) {
-            // Log but do NOT fail the checkout: the reservation already succeeded.
-            // Day 7 adds durable retry for the publish failure case.
             log.error("OrderEvent publish failed after reservation for orderId={}: {}",
                     orderId, e.getMessage(), e);
         }
 
+        metrics.checkoutSuccess();
         log.info("Checkout OK: {} (requested {}), remaining {}, order {}",
                 key, qty, result, orderId);
         return new CheckoutResult(orderId, productId, result, 300);

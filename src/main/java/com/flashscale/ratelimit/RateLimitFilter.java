@@ -1,5 +1,6 @@
 package com.flashscale.ratelimit;
 
+import com.flashscale.observability.MetricsService;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
@@ -31,16 +32,19 @@ public class RateLimitFilter extends OncePerRequestFilter {
     private final DefaultRedisScript<List> rateLimitScript;
     private final RateLimitProperties props;
     private final LocalRateLimiter localFallback;
+    private final MetricsService metrics;
     private final CircuitBreaker circuitBreaker;
 
     public RateLimitFilter(StringRedisTemplate redis,
                            DefaultRedisScript<List> rateLimitScript,
                            RateLimitProperties props,
-                           LocalRateLimiter localFallback) {
+                           LocalRateLimiter localFallback,
+                           MetricsService metrics) {
         this.redis = redis;
         this.rateLimitScript = rateLimitScript;
         this.props = props;
         this.localFallback = localFallback;
+        this.metrics = metrics;
 
         CircuitBreakerConfig cbConfig = CircuitBreakerConfig.custom()
                 .failureRateThreshold(50.0f)
@@ -83,6 +87,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
         response.setHeader("X-RateLimit-Remaining", String.valueOf(remaining));
 
         if (allowed == 0) {
+            metrics.rateLimitRejection();
             long retryAfterSec = Math.max(1, (waitMs + 999) / 1000);
             response.setStatus(429);
             response.setHeader("Retry-After", String.valueOf(retryAfterSec));
